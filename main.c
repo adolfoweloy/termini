@@ -56,7 +56,7 @@ int main() {
     }
 
     // variables needed for the pseudo-terminal (pty) initialisation
-    int master_fd;  // Master file descriptor for the pseudo-terminal
+    int primary_fd;  // primary file descriptor for the pseudo-terminal
     pid_t pid;      // Process ID of the child process
 
     // termios is a datastructure that holds terminal attributes
@@ -67,7 +67,7 @@ int main() {
     struct winsize win = { .ws_col = width / 8, .ws_row = height / 24, .ws_xpixel = width, .ws_ypixel = height };
 
     // create a pseudo-terminal (pty)
-    pid = forkpty(&master_fd, NULL, &term, &win);
+    pid = forkpty(&primary_fd, NULL, &term, &win);
     if (pid == -1) {
         perror("Error creating pseudo-terminal");
         return 1;
@@ -75,7 +75,7 @@ int main() {
 
     // Execute the shell in the child process
     if (pid == 0) {
-        // at this point, the child process is bound to the slave end of the pty
+        // at this point, the child process is bound to the secondary end of the pty
         // This means that stdin/stdout/stderr of the child process will be connected to the pty
         // and the following code writes to stdout of the pty.
         printf("Initializing the shell...\n");
@@ -105,12 +105,12 @@ int main() {
 
         fd_set fds;
         FD_ZERO(&fds);
-        FD_SET(master_fd, &fds);
+        FD_SET(primary_fd, &fds);
         struct timeval tv = {0, 10000}; // 10ms
         
-        // reading the shell output from the master file descriptor
-        if (select(master_fd + 1, &fds, NULL, NULL, &tv) > 0) {
-            ssize_t n = read(master_fd, buf, sizeof(buf) - 1);
+        // reading the shell output from the primary file descriptor
+        if (select(primary_fd + 1, &fds, NULL, NULL, &tv) > 0) {
+            ssize_t n = read(primary_fd, buf, sizeof(buf) - 1);
             if (n > 0) {
                 buf[n] = '\0';
                 escape_and_append(buf);
@@ -121,14 +121,14 @@ int main() {
             if (event.type == SDL_QUIT) {
                 running = 0;
             } else if (event.type == SDL_TEXTINPUT) {
-                write(master_fd, event.text.text, strlen(event.text.text));
+                write(primary_fd, event.text.text, strlen(event.text.text));
             } else if (event.type == SDL_KEYDOWN) {
                 if ((event.key.keysym.mod & KMOD_CTRL) && event.key.keysym.sym == SDLK_c) {
                     running = 0;
                 } else if (event.key.keysym.sym == SDLK_RETURN) {
-                    write(master_fd, "\n", 1);
+                    write(primary_fd, "\n", 1);
                 } else if (event.key.keysym.sym == SDLK_BACKSPACE) {
-                    write(master_fd, "\x7f", 1);
+                    write(primary_fd, "\x7f", 1);
                 }
             }
         }
