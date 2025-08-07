@@ -6,6 +6,16 @@
 #include <pty.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
+
+// constants defining the terminal size and font size
+#define FONT_SIZE 12
+#define MAX_LINES 1024
+#define MAX_LINE_LENGTH 512
+
+// yes, global variables to hold the terminal lines and their count
+char lines[MAX_LINES][MAX_LINE_LENGTH];
+int num_lines = 0;
 
 /** 
  * This function creates a PID file to store the process ID of the running terminal application.
@@ -13,6 +23,11 @@
  * with the running instance of the program by reading its PID from the known file location.
 */
 int create_pid_file();
+
+/** Appends a line of text to the lines buffer. 
+ * see the global variable lines declaration above.
+*/
+void append_line_to_lines_buffer(const char* text);
 
 int main() {
 
@@ -47,6 +62,9 @@ int main() {
 
     // Execute the shell in the child process
     if (pid == 0) {
+        // at this point, the child process is bound to the slave end of the pty
+        // This means that stdin/stdout/stderr of the child process will be connected to the pty
+        // and the following code writes to stdout of the pty.
         printf("Initializing the shell...\n");
 
         int res = create_pid_file();
@@ -65,9 +83,26 @@ int main() {
         exit(1);
     }
 
+    // this is code that runs in the parent process (the terminal emulator)
     int running = 1;
     SDL_Event event;
+    char buf[256];
+
     while (running) {
+
+        // reading the shell output from the master file descriptor
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(master_fd, &fds);
+        struct timeval tv = {0, 10000}; // 10ms
+
+        if (select(master_fd + 1, &fds, NULL, NULL, &tv) > 0) {
+            ssize_t n = read(master_fd, buf, sizeof(buf) - 1);
+            if (n > 0) {
+                buf[n] = '\0';
+                append_line_to_lines_buffer(buf);
+            }
+        }
 
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) {
@@ -108,3 +143,8 @@ int create_pid_file() {
     return 0;
 }
 
+void append_line_to_lines_buffer(const char* text) {
+    if (num_lines < MAX_LINES) {
+        snprintf(lines[num_lines++], MAX_LINE_LENGTH, "%s", text);
+    }
+}
