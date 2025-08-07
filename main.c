@@ -32,17 +32,26 @@ void append_line_to_lines_buffer(const char* text);
 int main() {
 
     SDL_Init(SDL_INIT_VIDEO);
+    TTF_Init();
 
     int width = 1200;
     int height = 600;
     
+    // Initialize the SDL window and renderer
     SDL_Window* win_sdl = SDL_CreateWindow(
       "Mini Terminal",
       SDL_WINDOWPOS_CENTERED, 
       SDL_WINDOWPOS_CENTERED,
       width, height, SDL_WINDOW_SHOWN);
-
+    SDL_Renderer* renderer = SDL_CreateRenderer(win_sdl, -1, SDL_RENDERER_ACCELERATED);
+    TTF_Font* font = TTF_OpenFont("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", FONT_SIZE);
     
+    if (!font) {
+        fprintf(stderr, "Erro ao carregar fonte: %s\n", TTF_GetError());
+        return 1;
+    }
+
+    // variables needed for the pseudo-terminal (pty) initialisation
     int master_fd;  // Master file descriptor for the pseudo-terminal
     pid_t pid;      // Process ID of the child process
 
@@ -90,12 +99,12 @@ int main() {
 
     while (running) {
 
-        // reading the shell output from the master file descriptor
         fd_set fds;
         FD_ZERO(&fds);
         FD_SET(master_fd, &fds);
         struct timeval tv = {0, 10000}; // 10ms
-
+        
+        // reading the shell output from the master file descriptor
         if (select(master_fd + 1, &fds, NULL, NULL, &tv) > 0) {
             ssize_t n = read(master_fd, buf, sizeof(buf) - 1);
             if (n > 0) {
@@ -107,16 +116,41 @@ int main() {
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) {
                 running = 0;
+            } else if (event.type == SDL_TEXTINPUT) {
+                write(master_fd, event.text.text, strlen(event.text.text));
             } else if (event.type == SDL_KEYDOWN) {
                 if ((event.key.keysym.mod & KMOD_CTRL) && event.key.keysym.sym == SDLK_c) {
                     running = 0;
+                } else if (event.key.keysym.sym == SDLK_RETURN) {
+                    write(master_fd, "\n", 1);
+                } else if (event.key.keysym.sym == SDLK_BACKSPACE) {
+                    write(master_fd, "\x7f", 1);
                 }
             }
         }
         
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+
+        int y = 0;
+        for (int i = 0; i < num_lines; ++i) {
+            SDL_Surface* surface = TTF_RenderText_Solid(font, lines[i], (SDL_Color){255, 255, 255});
+            SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+            SDL_Rect dst = {10, y, surface->w, surface->h};
+            SDL_RenderCopy(renderer, texture, NULL, &dst);
+            SDL_FreeSurface(surface);
+            SDL_DestroyTexture(texture);
+            y += FONT_SIZE;
+        }
+
+        SDL_RenderPresent(renderer);
         SDL_Delay(10);
     }
 
+    TTF_CloseFont(font);
+    TTF_Quit();
+
+    SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(win_sdl);
     SDL_Quit();
     return 0;
